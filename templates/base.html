@@ -228,6 +228,7 @@
     {% block content %}{% endblock %}
   </div>
 </main>
+{% block modales %}{% endblock %}
 
 {% if request.resolver_match.view_name == 'panel:inicio' %}
 <footer class="pt-5 pb-4 mt-auto border-top" style="background:var(--fp-superficie-2); border-color:var(--fp-borde)!important;">

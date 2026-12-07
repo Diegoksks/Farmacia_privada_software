@@ -115,6 +115,62 @@ class TestVenta(TestCase):
         stock_vitrina = Stock.objects.get(lote=self.lote_libre, ubicacion=Ubicacion.VITRINA)
         self.assertEqual(stock_vitrina.cantidad, 17)
 
+    def test_receta_aparece_en_carrito_y_se_cobra(self):
+        from django.contrib.auth.models import Permission
+        self.cajero.user_permissions.add(Permission.objects.get(content_type__app_label='ventas', codename='add_venta'))
+        self.client.force_login(self.cajero)
+        producto = crear_producto('Producto con receta', nivel_control='RECETA_SIMPLE')
+        crear_lote_con_stock_vitrina(producto, cantidad=5)
+        from django.urls import reverse
+        self.cajero.user_permissions.add(Permission.objects.get(content_type__app_label='recetas', codename='add_receta'))
+        escaneo = self.client.post(reverse('ventas:agregar_codigo'), {'codigo_barras': producto.codigo_barras, 'cantidad': 1}, follow=True)
+        self.assertContains(escaneo, 'Solicita la receta para')
+        self.assertEqual(self.client.session.get('carrito_venta', []), [])
+        alta = self.client.post(reverse('recetas:crear') + '?origen=caja', {
+            'cliente': self.cliente.pk, 'medico': 'nuevo', 'medico_nombre': 'Dra. Soto',
+            'medico_rut': '12345678-5', 'tipo': Receta.Tipo.FISICA, 'folio': 'DEMO-42',
+            'fecha_emision': date.today(), 'fecha_vencimiento': date.today() + timedelta(days=5),
+            'detalles-TOTAL_FORMS': 1, 'detalles-INITIAL_FORMS': 0,
+            'detalles-0-producto': producto.pk, 'detalles-0-cantidad_prescrita': 3,
+        })
+        detalle = RecetaDetalle.objects.get()
+        otro = crear_producto('Otro medicamento', nivel_control='RECETA_SIMPLE')
+        detalle_distinto = detalle.receta.detalles.create(producto=otro, cantidad_prescrita=4)
+        self.client.post(reverse('ventas:agregar_receta'), {'receta_detalle': detalle_distinto.pk, 'cantidad': 1})
+        self.assertEqual(self.client.session.get('carrito_venta', []), [])
+        self.assertRedirects(alta, reverse('ventas:punto_venta') + f'?presentada={detalle.receta_id}#receta-mostrador')
+        for identificador in ['DEMO-42', self.cliente.rut, 'Juan', 'Juan Pérez']:
+            pantalla = self.client.get(reverse('ventas:punto_venta'), {'buscar_receta': identificador})
+            self.assertContains(pantalla, 'Agregar medicamento al carrito')
+            self.assertEqual(list(pantalla.context['form_receta'].fields['receta_detalle'].queryset), [detalle])
+        self.assertNotContains(self.client.get(reverse('ventas:punto_venta')), 'Agregar medicamento al carrito')
+        datos = {'receta_detalle': detalle.pk, 'cantidad': 2}
+        self.client.post('/ventas/pos/agregar-receta/', datos)
+        pantalla = self.client.get('/ventas/pos/')
+        self.assertEqual(pantalla.context['lineas'][0]['cantidad'], 2)
+        self.assertContains(pantalla, 'class="fila-carrito"')
+        self.client.post('/ventas/pos/agregar-receta/', datos)
+        self.assertEqual(len(self.client.session['carrito_venta']), 1)
+        self.client.post('/ventas/pos/finalizar/', {'metodo_pago': Venta.MetodoPago.EFECTIVO})
+        detalle.refresh_from_db()
+        self.assertEqual(detalle.saldo, 1)
+        self.assertEqual(producto.lotes.get().stock_total, 3)
+        self.assertEqual(detalle.dispensaciones.get().cantidad, 2)
+        self.assertEqual(Venta.objects.get().detalles.get().receta_detalle_id, detalle.pk)
+
+    def test_caja_venta_libre_emite_boleta_sin_pedir_receta(self):
+        from django.contrib.auth.models import Permission
+        from django.urls import reverse
+        self.cajero.user_permissions.add(Permission.objects.get(content_type__app_label='ventas', codename='add_venta'))
+        self.client.force_login(self.cajero)
+        pantalla = self.client.post(reverse('ventas:agregar_codigo'), {
+            'codigo_barras': self.producto_libre.codigo_barras, 'cantidad': 1,
+        }, follow=True)
+        self.assertNotContains(pantalla, 'id="receta-mostrador"')
+        self.assertEqual(pantalla.context['lineas'][0]['producto'], self.producto_libre)
+        self.client.post(reverse('ventas:finalizar_venta'), {'metodo_pago': Venta.MetodoPago.EFECTIVO})
+        self.assertEqual(DocumentoTributario.objects.get().tipo, DocumentoTributario.Tipo.BOLETA)
+
     def test_venta_requiere_receta_falla_sin_receta(self):
         producto_controlado = crear_producto('Clonazepam 2mg', nivel_control='RECETA_RETENIDA')
         crear_lote_con_stock_vitrina(producto_controlado, cantidad=10)

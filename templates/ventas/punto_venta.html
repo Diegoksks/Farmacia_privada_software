@@ -27,7 +27,7 @@
     
     <div class="card shadow-sm border-0" style="animation: alertSlideIn .3s ease both;">
       <div class="card-header bg-transparent pt-3 pb-2 border-bottom-0">
-        <h2 class="h5 mb-0 fw-semibold"><i class="bi bi-cart3 text-primary me-2"></i>Carrito actual</h2>
+        <h2 id="carrito" style="scroll-margin-top: 6rem" class="h5 mb-0 fw-semibold"><i class="bi bi-cart3 text-primary me-2"></i>Carrito actual</h2>
       </div>
       <div class="card-body">
         {% if lineas %}
@@ -120,9 +120,9 @@
                   <label class="form-label text-muted small fw-medium mb-1">{{ field.label }}</label>
                   <div class="d-flex gap-2">
                     <div class="flex-grow-1">{{ field }}</div>
-                    <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalNuevoCliente" title="Crear Nuevo Cliente">
+                    {% if perms.clientes.add_cliente %}<button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalNuevoCliente" title="Crear Nuevo Cliente">
                       <i class="bi bi-person-plus-fill"></i>
-                    </button>
+                    </button>{% endif %}
                   </div>
                   <div class="form-text">Si es venta libre con boleta, puedes dejarlo en blanco.</div>
                 </div>
@@ -169,75 +169,73 @@
           <input type="number" name="cantidad" value="1" id="inputCantidad">
         </form>
         
-        <p class="text-primary opacity-75 small mb-0"><i class="bi bi-info-circle me-1"></i>Haz clic en un resultado para agregarlo automáticamente al carrito con cantidad 1.</p>
+        <p class="text-primary small mb-0">Selecciona el medicamento. Si requiere receta, caja te pedirá comprobarla antes de agregarlo.</p>
       </div>
     </div>
 
+    {% if producto_pendiente or consulta_receta or presentada %}
     <div class="card shadow-sm border-0" style="animation: alertSlideIn .4s ease both;">
       <div class="card-header bg-transparent pt-3 pb-2 border-bottom-0">
-        <h2 class="h6 mb-0 fw-semibold"><i class="bi bi-file-earmark-medical text-primary me-2"></i>Agregar desde receta</h2>
+        <h2 id="receta-mostrador" style="scroll-margin-top:6rem" class="h6 mb-0 fw-semibold"><i class="bi bi-file-earmark-medical text-primary me-2"></i>Atender con receta</h2>
       </div>
       <div class="card-body">
+        {% if producto_pendiente %}<p>Solicita la receta para <strong>{{ producto_pendiente.nombre }}</strong>.</p>{% endif %}
+        {% if producto_pendiente %}
+        <form method="post" action="{% url 'ventas:punto_venta' %}" class="mb-2">
+          {% csrf_token %}<button class="btn btn-sm btn-outline-secondary" name="cancelar_receta">Cancelar este medicamento</button>
+        </form>
+        {% endif %}
+        <form method="get" action="{% url 'ventas:punto_venta' %}#receta-mostrador" class="mb-3">
+          <label for="buscar-receta" class="form-label">Nombre del paciente, RUT o folio de la receta</label>
+          <div class="input-group">
+            <input id="buscar-receta" class="form-control" name="buscar_receta" value="{{ consulta_receta }}" required>
+            <button class="btn btn-outline-primary">Buscar</button>
+          </div>
+        </form>
+        {% if perms.recetas.add_receta %}
+          <a class="btn btn-outline-secondary btn-sm mb-3" href="{% url 'recetas:crear' %}?origen=caja">Registrar receta presentada</a>
+        {% endif %}
+        {% if form_receta.fields.receta_detalle.queryset.exists %}
         <form method="post" action="{% url 'ventas:agregar_receta' %}">
           {% csrf_token %}
           {% for field in form_receta %}
+            {% if field.name == 'retirado_por_nombre' %}
+            <details class="mb-3"><summary class="mb-2">Retira otra persona (opcional)</summary>
+            {% endif %}
             <div class="mb-3">
-              <label class="form-label text-muted small fw-medium mb-1">{{ field.label }}</label>
+              <label for="{{ field.id_for_label }}" class="form-label text-muted small fw-medium mb-1">{{ field.label }}</label>
               {{ field }}
             </div>
+            {% if field.name == 'retirado_por_relacion' %}</details>{% endif %}
           {% endfor %}
-          <button type="submit" class="btn btn-outline-primary w-100"><i class="bi bi-plus-lg me-1"></i>Agregar Receta al Carrito</button>
+          <button type="submit" class="btn btn-primary w-100"><i class="bi bi-cart-plus me-1"></i>Agregar medicamento al carrito</button>
         </form>
+        {% elif consulta_receta or presentada %}
+          <p class="mb-2">No se encontraron medicamentos con saldo para esta consulta en una receta vigente.</p>
+          {% if not perms.recetas.add_receta %}<p class="small text-muted">Si la receta es nueva, solicita su registro al personal autorizado.</p>{% endif %}
+        {% endif %}
+        {% if otras_lineas %}
+          <details class="mt-3" {% if not form_receta.fields.receta_detalle.queryset.exists %}open{% endif %}>
+            <summary>Medicamentos registrados que no se pueden vender con esta receta</summary>
+            <ul class="mt-2 mb-0">
+              {% for linea in otras_lineas %}
+                <li>{{ linea.receta.cliente.nombre_completo }} · {{ linea.producto.nombre }} —
+                  {% if linea.receta.fecha_vencimiento < hoy %}receta vencida el {{ linea.receta.fecha_vencimiento|date:"d/m/Y" }}{% elif linea.receta.fecha_emision > hoy %}vigente desde el {{ linea.receta.fecha_emision|date:"d/m/Y" }}{% else %}saldo agotado{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          </details>
+        {% endif %}
       </div>
     </div>
+    {% endif %}
   </div>
 </div>
 
-<!-- Modal Nuevo Cliente -->
-<div class="modal fade" id="modalNuevoCliente" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog">
-    <div class="modal-content border-0 shadow">
-      <div class="modal-header bg-light">
-        <h5 class="modal-title fw-bold"><i class="bi bi-person-plus text-primary me-2"></i>Registrar Nuevo Cliente</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">
-        <form id="formNuevoCliente">
-          {% csrf_token %}
-          <div class="mb-3">
-            <label class="form-label text-muted small fw-medium mb-1">RUT (sin puntos, con guion)</label>
-            <input type="text" name="rut" class="form-control" required placeholder="12345678-9">
-            <div class="invalid-feedback" id="error-rut"></div>
-          </div>
-          <div class="mb-3">
-            <label class="form-label text-muted small fw-medium mb-1">Nombres</label>
-            <input type="text" name="nombres" class="form-control" required>
-            <div class="invalid-feedback" id="error-nombres"></div>
-          </div>
-          <div class="mb-3">
-            <label class="form-label text-muted small fw-medium mb-1">Apellidos</label>
-            <input type="text" name="apellidos" class="form-control" required>
-            <div class="invalid-feedback" id="error-apellidos"></div>
-          </div>
-          <div class="mb-3">
-            <label class="form-label text-muted small fw-medium mb-1">Email</label>
-            <input type="email" name="email" class="form-control" required>
-            <div class="invalid-feedback" id="error-email"></div>
-          </div>
-          <div class="mb-3">
-            <label class="form-label text-muted small fw-medium mb-1">Teléfono</label>
-            <input type="text" name="telefono" class="form-control">
-            <div class="invalid-feedback" id="error-telefono"></div>
-          </div>
-        </form>
-      </div>
-      <div class="modal-footer bg-light border-top-0">
-        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-        <button type="button" class="btn btn-primary" id="btnGuardarCliente">Guardar y Seleccionar</button>
-      </div>
-    </div>
-  </div>
-</div>
+{% endblock %}
+
+{% block modales %}
+{% if perms.clientes.add_cliente %}{% include 'clientes/alta_rapida.html' %}{% endif %}
 {% endblock %}
 
 {% block extra_scripts %}
@@ -258,6 +256,14 @@ document.addEventListener("DOMContentLoaded", function() {
   const inputCodigo = document.getElementById("inputCodigoBarras");
   
   if(buscador) {
+    buscador.addEventListener('keydown', event => {
+      const codigo = buscador.value.trim();
+      if (event.key === 'Enter' && /^\d{6,20}$/.test(codigo)) {
+        event.preventDefault();
+        inputCodigo.value = codigo;
+        formAgregar.requestSubmit();
+      }
+    });
     buscador.focus();
     
     let debounceTimer;
@@ -296,10 +302,6 @@ document.addEventListener("DOMContentLoaded", function() {
                 `;
                 
                 btn.addEventListener('click', () => {
-                  if(p.requiere_receta) {
-                    alert('Este producto requiere receta. Agrégalo desde la sección "Agregar desde receta".');
-                    return;
-                  }
                   if(p.stock_vitrina <= 0) {
                     alert('No hay stock en vitrina. Realiza un traspaso desde bodega.');
                     return;
@@ -325,67 +327,6 @@ document.addEventListener("DOMContentLoaded", function() {
       if(!buscador.contains(e.target) && !resultados.contains(e.target)) {
         resultados.style.display = 'none';
       }
-    });
-  }
-
-  // === 2. Creación rápida de cliente vía AJAX ===
-  const btnGuardarCliente = document.getElementById("btnGuardarCliente");
-  const formCliente = document.getElementById("formNuevoCliente");
-  
-  if(btnGuardarCliente) {
-    btnGuardarCliente.addEventListener("click", function() {
-      // Limpiar errores previos
-      document.querySelectorAll('#formNuevoCliente .is-invalid').forEach(el => el.classList.remove('is-invalid'));
-      
-      const formData = new FormData(formCliente);
-      const btnOriginal = this.innerHTML;
-      this.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Guardando...';
-      this.disabled = true;
-
-      fetch(`{% url 'ventas:api_crear_cliente' %}`, {
-        method: 'POST',
-        body: formData,
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-      })
-      .then(res => res.json().then(data => ({status: res.status, body: data})))
-      .then(res => {
-        this.innerHTML = btnOriginal;
-        this.disabled = false;
-        
-        if(res.status === 200 && res.body.exito) {
-          // Agregar al dropdown y seleccionar
-          const select = document.getElementById("id_cliente"); // El ID que genera django para el form
-          if(select) {
-            const option = new Option(res.body.cliente.nombre_completo + ' (' + res.body.cliente.rut + ')', res.body.cliente.id, true, true);
-            select.add(option);
-          }
-          
-          // Cerrar modal y limpiar
-          const modalEl = document.getElementById('modalNuevoCliente');
-          const modal = bootstrap.Modal.getInstance(modalEl);
-          modal.hide();
-          formCliente.reset();
-          
-        } else if (res.body.errores) {
-          // Mostrar errores
-          for (const [field, error] of Object.entries(res.body.errores)) {
-            const input = formCliente.elements[field];
-            if(input) {
-              input.classList.add('is-invalid');
-              const errorDiv = document.getElementById(`error-${field}`);
-              if(errorDiv) errorDiv.textContent = error;
-            }
-          }
-        } else {
-          alert('Error desconocido al crear el cliente.');
-        }
-      })
-      .catch(err => {
-        this.innerHTML = btnOriginal;
-        this.disabled = false;
-        alert('Error de conexión.');
-        console.error(err);
-      });
     });
   }
 

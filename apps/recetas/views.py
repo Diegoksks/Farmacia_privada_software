@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.db.models import F, Q
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -106,6 +107,7 @@ class RecetaCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        ctx['desde_caja'] = self.request.GET.get('origen') == 'caja' and self.request.user.has_perm('ventas.add_venta')
         if self.request.POST:
             ctx['formset'] = RecetaDetalleFormSet(self.request.POST, instance=self.object)
         else:
@@ -119,13 +121,16 @@ class RecetaCreateView(LoginRequiredMixin, PermissionRequiredMixin, CreateView):
             return self.form_invalid(form)
 
         form.instance.creado_por = self.request.user
-        self.object = form.save()
-        formset.instance = self.object
-        formset.save()
+        with transaction.atomic():
+            self.object = form.save()
+            formset.instance = self.object
+            formset.save()
         messages.success(
             self.request,
             f'Receta #{self.object.pk} registrada para {self.object.cliente.nombre_completo}.',
         )
+        if ctx.get('desde_caja'):
+            return redirect(f"{reverse_lazy('ventas:punto_venta')}?presentada={self.object.pk}#receta-mostrador")
         return redirect('recetas:detalle', pk=self.object.pk)
 
     def form_invalid(self, form):
@@ -192,13 +197,14 @@ class LibroControlListView(LoginRequiredMixin, PermissionRequiredMixin, ListView
         qs = LibroControl.objects.select_related(
             'detalle__receta__cliente',
             'detalle__producto'
-        ).order_by('-fecha')
-        
-        busqueda = self.request.GET.get('q', '').strip()
-        if busqueda:
+        ).order_by('-fecha', '-pk')
+
+        for termino in self.request.GET.get('q', '').split():
             qs = qs.filter(
-                Q(detalle__producto__nombre__icontains=busqueda) | 
-                Q(detalle__receta__cliente__rut__icontains=busqueda)
+                Q(detalle__producto__nombre__icontains=termino) |
+                Q(detalle__receta__cliente__rut__icontains=termino.replace('.', '')) |
+                Q(detalle__receta__cliente__nombres__icontains=termino) |
+                Q(detalle__receta__cliente__apellidos__icontains=termino)
             )
         return qs
         

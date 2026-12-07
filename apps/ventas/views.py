@@ -3,16 +3,18 @@ from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMix
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.views import View
 from django.views.generic import DetailView, FormView, ListView
 from django.db.models import Q, Sum, F
 from django.db.models.functions import Coalesce
 
 from apps.comun.pdf import render_pdf_response
+from apps.comun.validators import normalizar_rut
 from apps.productos.models import Producto
 from apps.recetas.models import RecetaDetalle
 from apps.clientes.models import Cliente
-from apps.clientes.forms import ClienteForm
+from apps.clientes.forms import AltaRapidaClienteForm
 
 from . import services
 from .forms import AbrirCajaForm, AgregarPorCodigoBarrasForm, AgregarPorRecetaForm, AnularVentaForm, CerrarCajaForm, FinalizarVentaForm
@@ -112,6 +114,11 @@ class PuntoVentaView(LoginRequiredMixin, PermissionRequiredMixin, View):
     template_name = 'ventas/punto_venta.html'
     permission_required = 'ventas.add_venta'
 
+    def post(self, request):
+        if 'cancelar_receta' in request.POST:
+            request.session.pop('producto_por_receta', None)
+        return redirect('ventas:punto_venta')
+
     def get(self, request):
         caja = _caja_abierta_de(request.user)
         if not caja:
@@ -119,10 +126,31 @@ class PuntoVentaView(LoginRequiredMixin, PermissionRequiredMixin, View):
             return redirect('ventas:abrir_caja')
 
         lineas, total = _resolver_carrito(_get_carrito(request.session))
+        consulta = request.GET.get('buscar_receta', '').strip()
+        presentada = request.GET.get('presentada', '')
+        form_receta = AgregarPorRecetaForm()
+        campo = form_receta.fields['receta_detalle']
+        pendiente = Producto.objects.filter(pk=request.session.get('producto_por_receta'), activo=True).first()
+        coincidencias = RecetaDetalle.objects.select_related('receta__cliente', 'producto')
+        if presentada.isascii() and presentada.isdigit() and len(presentada) <= 18:
+            coincidencias = coincidencias.filter(receta_id=int(presentada))
+        elif consulta:
+            nombre = Q()
+            for palabra in consulta.split():
+                nombre &= Q(receta__cliente__nombres__icontains=palabra) | Q(receta__cliente__apellidos__icontains=palabra)
+            coincidencias = coincidencias.filter(nombre | Q(receta__folio__iexact=consulta) |
+                                                Q(receta__cliente__rut__iexact=normalizar_rut(consulta)))
+        else:
+            coincidencias = coincidencias.none()
+        if pendiente:
+            coincidencias = coincidencias.filter(producto=pendiente)
+        campo.queryset = campo.queryset.filter(pk__in=coincidencias.values('pk'))
         context = {
             'caja': caja, 'lineas': lineas, 'total': total,
-            'form_barras': AgregarPorCodigoBarrasForm(),
-            'form_receta': AgregarPorRecetaForm(),
+            'form_barras': AgregarPorCodigoBarrasForm(), 'producto_pendiente': pendiente,
+            'form_receta': form_receta, 'consulta_receta': consulta, 'presentada': presentada,
+            'otras_lineas': coincidencias.exclude(pk__in=campo.queryset.values('pk')).order_by('-receta__fecha_emision', '-pk'),
+            'hoy': timezone.localdate(),
             'form_finalizar': FinalizarVentaForm(),
         }
         return render(request, self.template_name, context)
@@ -144,9 +172,10 @@ class AgregarPorCodigoBarrasView(LoginRequiredMixin, PermissionRequiredMixin, Vi
             return redirect('ventas:punto_venta')
 
         if producto.requiere_receta:
-            messages.error(request, f'{producto.nombre} requiere receta; agrégalo desde la sección de recetas.')
-            return redirect('ventas:punto_venta')
+            request.session['producto_por_receta'] = producto.pk
+            return redirect(f"{reverse_lazy('ventas:punto_venta')}#receta-mostrador")
 
+        request.session.pop('producto_por_receta', None)
         carrito = _get_carrito(request.session)
         encontrado = False
         for item in carrito:
@@ -167,13 +196,21 @@ class AgregarPorRecetaView(LoginRequiredMixin, PermissionRequiredMixin, View):
     def post(self, request):
         form = AgregarPorRecetaForm(request.POST)
         if not form.is_valid():
-            messages.error(request, 'Selecciona una receta válida.')
+            for campo, errores in form.errors.items():
+                etiqueta = form.fields[campo].label if campo in form.fields else 'Receta'
+                messages.error(request, f'{etiqueta}: {" ".join(errores)}')
             return redirect('ventas:punto_venta')
 
         receta_detalle = form.cleaned_data['receta_detalle']
+        pendiente = request.session.get('producto_por_receta')
+        if pendiente and pendiente != receta_detalle.producto_id:
+            messages.error(request, 'La receta no corresponde al medicamento seleccionado.')
+            return redirect('ventas:punto_venta')
         cantidad = form.cleaned_data['cantidad']
-        if cantidad > receta_detalle.saldo:
-            messages.error(request, f'Saldo insuficiente: quedan {receta_detalle.saldo} unidades.')
+        carrito = _get_carrito(request.session)
+        en_carrito = sum(item['cantidad'] for item in carrito if item.get('receta_detalle_id') == receta_detalle.pk)
+        if cantidad + en_carrito > receta_detalle.saldo:
+            messages.error(request, f'Saldo de la receta: {receta_detalle.saldo} unidades. Ya hay {en_carrito} en el carrito.')
             return redirect('ventas:punto_venta')
 
         retirado_por = {
@@ -181,14 +218,14 @@ class AgregarPorRecetaView(LoginRequiredMixin, PermissionRequiredMixin, View):
             'rut': form.cleaned_data['retirado_por_rut'],
             'relacion': form.cleaned_data['retirado_por_relacion'],
         }
-        carrito = _get_carrito(request.session)
         carrito.append({
             'producto_id': receta_detalle.producto_id, 'cantidad': cantidad, 'receta_detalle_id': receta_detalle.pk,
             'retirado_por': retirado_por if retirado_por['nombre'] else None,
         })
         _guardar_carrito(request.session, carrito)
-        messages.success(request, f'{receta_detalle.producto.nombre} agregado desde receta.')
-        return redirect('ventas:punto_venta')
+        messages.success(request, f'Se agregó al carrito: {receta_detalle.producto.nombre} × {cantidad}.')
+        request.session.pop('producto_por_receta', None)
+        return redirect(f"{reverse_lazy('ventas:punto_venta')}#carrito")
 
 
 class QuitarLineaView(LoginRequiredMixin, View):
@@ -270,7 +307,9 @@ class ActualizarCantidadView(LoginRequiredMixin, View):
         # Validación si proviene de receta médica
         if item.get('receta_detalle_id'):
             receta_detalle = RecetaDetalle.objects.filter(pk=item['receta_detalle_id']).first()
-            if receta_detalle and nueva_cantidad > receta_detalle.saldo:
+            otras_unidades = sum(linea['cantidad'] for i, linea in enumerate(carrito)
+                                 if i != index and linea.get('receta_detalle_id') == item['receta_detalle_id'])
+            if receta_detalle and nueva_cantidad + otras_unidades > receta_detalle.saldo:
                 msg = f'No puedes superar el saldo disponible de la receta para {producto.nombre} ({receta_detalle.saldo} disponibles).'
                 if is_ajax:
                     return JsonResponse({'ok': False, 'error': msg}, status=400)
@@ -358,6 +397,7 @@ class FinalizarVentaView(LoginRequiredMixin, PermissionRequiredMixin, View):
             messages.warning(request, f'Venta registrada, pero no se pudo emitir el documento: {error}')
 
         _guardar_carrito(request.session, [])
+        request.session.pop('producto_por_receta', None)
         messages.success(request, f'Venta #{venta.pk} registrada correctamente.')
         return redirect('ventas:detalle_venta', pk=venta.pk)
 
@@ -465,7 +505,9 @@ class BuscarProductoAjaxView(LoginRequiredMixin, PermissionRequiredMixin, View):
                 Q(principio_activo__icontains=query) |
                 Q(codigo_barras__icontains=query)
             )
-            .annotate(stock_vitrina=Coalesce(Sum('lotes__stocks__cantidad', filter=Q(lotes__stocks__ubicacion='VITRINA')), 0))
+            .annotate(stock_vitrina=Coalesce(Sum('lotes__stocks__cantidad', filter=Q(
+                lotes__stocks__ubicacion='VITRINA', lotes__fecha_vencimiento__gte=timezone.localdate()
+            )), 0))
             .order_by('-stock_vitrina', 'nombre')[:15]
         )
 
@@ -488,7 +530,7 @@ class CrearClienteAjaxView(LoginRequiredMixin, PermissionRequiredMixin, View):
     permission_required = 'clientes.add_cliente'
 
     def post(self, request):
-        form = ClienteForm(request.POST)
+        form = AltaRapidaClienteForm(request.POST)
         if form.is_valid():
             cliente = form.save()
             return JsonResponse({

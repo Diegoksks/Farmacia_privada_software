@@ -1,7 +1,9 @@
 from django import forms
+from django.core.exceptions import ValidationError
 from django.forms import inlineformset_factory
 
 from apps.clientes.models import Cliente
+from apps.comun.validators import normalizar_rut, validar_rut
 from apps.productos.models import Producto
 
 from .models import Receta, RecetaDetalle
@@ -9,6 +11,8 @@ from .models import Receta, RecetaDetalle
 
 class RecetaForm(forms.ModelForm):
     """Formulario para crear o editar el encabezado de una receta médica."""
+
+    medico = forms.ChoiceField(label='Médico emisor', widget=forms.Select(attrs={'class': 'form-select'}))
 
     class Meta:
         model = Receta
@@ -41,6 +45,31 @@ class RecetaForm(forms.ModelForm):
         self.fields['cliente'].queryset = Cliente.objects.filter(activo=True)
         self.fields['cliente'].empty_label = 'Selecciona un cliente...'
         self.fields['folio'].required = False
+        medicos = {}
+        for rut, nombre in Receta.objects.order_by('-pk').values_list('medico_rut', 'medico_nombre'):
+            try:
+                validar_rut(rut)
+            except ValidationError:
+                continue
+            medicos.setdefault(normalizar_rut(rut), nombre)
+        if self.instance.pk:
+            rut_actual = normalizar_rut(self.instance.medico_rut)
+            if rut_actual in medicos:
+                medicos[rut_actual] = self.instance.medico_nombre
+                self.initial['medico'] = rut_actual
+            else:
+                self.initial['medico'] = 'nuevo'
+        opciones = [(rut, f'{nombre} — {rut}') for rut, nombre in
+                    sorted(medicos.items(), key=lambda item: item[1].casefold())]
+        self.fields['medico'].choices = [('', 'Selecciona un médico…'), *opciones, ('nuevo', 'Ingresar otro médico…')]
+        if not medicos:
+            self.initial['medico'] = 'nuevo'
+        if self.is_bound:
+            elegido = self.data.get(self.add_prefix('medico'))
+            if elegido in medicos:
+                self.data = self.data.copy()
+                self.data[self.add_prefix('medico_rut')] = elegido
+                self.data[self.add_prefix('medico_nombre')] = medicos[elegido]
 
 
 class RecetaDetalleForm(forms.ModelForm):
@@ -74,7 +103,7 @@ RecetaDetalleFormSet = inlineformset_factory(
     Receta,
     RecetaDetalle,
     form=RecetaDetalleForm,
-    extra=1,
+    extra=0,
     min_num=1,
     validate_min=True,
     can_delete=True,

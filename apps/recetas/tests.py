@@ -13,6 +13,7 @@ from django.test import TestCase
 from apps.clientes.models import Cliente
 from apps.productos.models import Categoria, Producto
 from apps.recetas import services as recetas_services
+from apps.recetas.forms import RecetaDetalleFormSet, RecetaForm
 from apps.recetas.models import DispensacionReceta, Receta, RecetaDetalle
 
 Usuario = get_user_model()
@@ -68,6 +69,44 @@ class TestRecetaVigencia(TestCase):
             creado_por=self.usuario,
         )
         self.assertTrue(receta.esta_vigente)
+
+    def test_seleccion_de_medico_en_recetas_nuevas_y_existentes(self):
+        datos = dict(cliente=self.cliente.pk, tipo=Receta.Tipo.FISICA,
+                     fecha_emision=date.today(), fecha_vencimiento=date.today())
+        nuevo = RecetaForm({**datos, 'medico': 'nuevo', 'medico_rut': '12.345.678-5',
+                            'medico_nombre': 'Dra. Marcela Rojas'})
+        self.assertTrue(nuevo.is_valid(), nuevo.errors)
+        original = nuevo.save()
+        self.assertEqual(RecetaForm(instance=original).initial['medico'], '12345678-5')
+        seleccion = RecetaForm({**datos, 'medico': '12345678-5'})
+        self.assertTrue(seleccion.is_valid(), seleccion.errors)
+        self.assertEqual(seleccion.save().medico_nombre, original.medico_nombre)
+
+    def test_formulario_muestra_un_medicamento_y_permite_guardar_solo_ese(self):
+        formulario = RecetaDetalleFormSet()
+        self.assertEqual(formulario.total_form_count(), 1)
+        prefijo = formulario.prefix
+        datos = {f'{prefijo}-TOTAL_FORMS': '1', f'{prefijo}-INITIAL_FORMS': '0',
+                 f'{prefijo}-0-producto': crear_producto().pk, f'{prefijo}-0-cantidad_prescrita': '3'}
+        enviado = RecetaDetalleFormSet(datos)
+        self.assertTrue(enviado.is_valid(), enviado.errors)
+
+    def test_alta_rapida_deja_paciente_disponible_para_receta(self):
+        from django.contrib.auth.models import Permission
+        from django.urls import reverse
+        for app, codigo in [('clientes', 'add_cliente'), ('recetas', 'add_receta')]:
+            self.usuario.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=codigo))
+        self.client.force_login(self.usuario)
+        self.assertContains(self.client.get(reverse('recetas:crear')), 'Nuevo cliente')
+        datos = {'rut': '12.345.678-5', 'nombres': 'Paciente', 'apellidos': 'Prueba'}
+        url = reverse('ventas:api_crear_cliente')
+        respuesta = self.client.post(url, datos)
+        self.assertEqual(respuesta.status_code, 200)
+        paciente = respuesta.json()['cliente']
+        self.assertTrue(RecetaForm().fields['cliente'].queryset.filter(pk=paciente['id']).exists())
+        repetido = self.client.post(url, datos)
+        self.assertEqual(repetido.status_code, 400)
+        self.assertIn('rut', repetido.json()['errores'])
 
     def test_receta_vencida_no_esta_vigente(self):
         receta = Receta.objects.create(

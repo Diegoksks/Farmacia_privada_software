@@ -14,7 +14,7 @@
       {% else %}Completa los datos del médico, el paciente y los medicamentos prescritos (RFP-09).{% endif %}
     </p>
   </div>
-  <a href="{% url 'recetas:lista' %}" class="btn btn-sm btn-outline-secondary">
+  <a href="{% if desde_caja %}{% url 'ventas:punto_venta' %}#receta-mostrador{% else %}{% url 'recetas:lista' %}{% endif %}" class="btn btn-sm btn-outline-secondary">
     <i class="bi bi-arrow-left me-1"></i>Cancelar
   </a>
 </div>
@@ -38,7 +38,12 @@
       <div class="row g-3">
         <div class="col-md-12">
           <label class="form-label fw-semibold small" for="{{ form.cliente.id_for_label }}">Paciente</label>
-          {{ form.cliente }}
+          <div class="d-flex gap-2 align-items-start">
+            {{ form.cliente }}
+            {% if perms.clientes.add_cliente %}
+              <button type="button" class="btn btn-outline-primary text-nowrap" data-bs-toggle="modal" data-bs-target="#modalNuevoCliente">Nuevo cliente</button>
+            {% endif %}
+          </div>
           {% if form.cliente.errors %}
           <div class="invalid-feedback d-block small">{{ form.cliente.errors.0 }}</div>
           {% endif %}
@@ -63,18 +68,26 @@
   {# ── Sección 2: Datos del médico ── #}
   <div class="card shadow-sm mb-3">
     <div class="card-header bg-light py-2">
-      <span class="fw-semibold small"><i class="bi bi-hospital me-2"></i>Médico Emisor</span>
+      <span class="fw-semibold small text-dark"><i class="bi bi-hospital me-2"></i>Médico emisor</span>
     </div>
     <div class="card-body">
       <div class="row g-3">
-        <div class="col-md-4">
+        <div class="col-12">
+          <label class="form-label fw-semibold small" for="{{ form.medico.id_for_label }}">Seleccionar médico</label>
+          {{ form.medico }}
+          {{ form.medico.errors }}
+          {% if form.medico.value != 'nuevo' and form.medico_rut.errors and form.medico.value %}
+            <div class="invalid-feedback d-block">Revisa el RUT del médico. Selecciona «Ingresar otro médico» para introducir sus datos correctos.</div>
+          {% endif %}
+        </div>
+        <div class="col-md-4" data-nuevo-medico>
           <label class="form-label fw-semibold small" for="{{ form.medico_rut.id_for_label }}">RUT del médico</label>
           {{ form.medico_rut }}
           {% if form.medico_rut.errors %}
           <div class="invalid-feedback d-block small">{{ form.medico_rut.errors.0 }}</div>
           {% endif %}
         </div>
-        <div class="col-md-8">
+        <div class="col-md-8" data-nuevo-medico>
           <label class="form-label fw-semibold small" for="{{ form.medico_nombre.id_for_label }}">Nombre del médico</label>
           {{ form.medico_nombre }}
           {% if form.medico_nombre.errors %}
@@ -189,19 +202,28 @@
   </div>
 
   <div class="d-flex justify-content-end gap-2">
-    <a href="{% url 'recetas:lista' %}" class="btn btn-outline-secondary">Cancelar</a>
+    <a href="{% if desde_caja %}{% url 'ventas:punto_venta' %}#receta-mostrador{% else %}{% url 'recetas:lista' %}{% endif %}" class="btn btn-outline-secondary">Cancelar</a>
     <button type="submit" class="btn btn-primary">
       <i class="bi bi-save me-1"></i>
-      {% if form.instance.pk %}Actualizar receta{% else %}Guardar receta{% endif %}
+      {% if form.instance.pk %}Actualizar receta{% elif desde_caja %}Guardar y volver a la venta{% else %}Guardar receta{% endif %}
     </button>
   </div>
 </form>
 
 <script>
 (function () {
+  const medico = document.getElementById('{{ form.medico.id_for_label }}');
+  function mostrarDatosMedico() {
+    for (const grupo of document.querySelectorAll('[data-nuevo-medico]')) {
+      grupo.hidden = medico.value !== 'nuevo';
+      grupo.querySelector('input').disabled = grupo.hidden;
+    }
+  }
+  medico.addEventListener('change', mostrarDatosMedico);
+  mostrarDatosMedico();
   const contenedor = document.getElementById('formset-contenedor');
   const template = document.getElementById('formset-empty-template');
-  const totalForms = document.getElementById('id_recetadetalle_set-TOTAL_FORMS');
+  const totalForms = document.getElementById('{{ formset.management_form.TOTAL_FORMS.id_for_label }}');
 
   document.getElementById('btn-agregar-linea').addEventListener('click', function () {
     const idx = parseInt(totalForms.value);
@@ -235,4 +257,8 @@
 })();
 </script>
 
+{% endblock %}
+
+{% block modales %}
+{% if perms.clientes.add_cliente %}{% include 'clientes/alta_rapida.html' %}{% endif %}
 {% endblock %}

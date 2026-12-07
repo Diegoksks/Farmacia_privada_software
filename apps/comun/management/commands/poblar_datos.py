@@ -268,15 +268,15 @@ class Command(BaseCommand):
         self.stdout.write('Creando recetas...')
         hoy=date.today()
         recetas_data=[
-            (0,'5555555-5','Dr. Rodrigo Soto Vega','FISICA','T-20251001',-30,90,[('Losartan 50mg','1 comprimido cada 12 horas',60,30)]),
-            (0,'5555555-5','Dr. Rodrigo Soto Vega','FISICA','T-20251002',-15,30,[('Sertralina 50mg','1 comprimido en la manana',30,0)]),
-            (1,'6666666-6','Dra. Valentina Mora','FISICA','T-20251003',-10,60,[('Metformina 850mg','1 comprimido con almuerzo',60,0),('Glibenclamida 5mg','1 comprimido antes desayuno',30,0)]),
-            (2,'7777777-7','Dr. Francisco Lara','FISICA','R-20251001',-5,30,[('Alprazolam 0.5mg','1 comprimido antes de dormir',30,0)]),
-            (3,'5555555-5','Dr. Rodrigo Soto Vega','DIGITAL',None,-3,10,[('Amoxicilina 500mg','1 capsula cada 8 horas',21,0)]),
-            (4,'8888888-8','Dra. Carolina Rios','FISICA','T-20251004',-20,60,[('Atorvastatina 20mg','1 comprimido en la noche',30,0),('Losartan 50mg','1 comprimido en la manana',30,0)]),
-            (5,'6666666-6','Dra. Valentina Mora','FISICA','R-20251002',-7,30,[('Clonazepam 0.5mg','medio comprimido en la noche',15,0)]),
-            (6,'7777777-7','Dr. Francisco Lara','FISICA','T-20251005',-2,15,[('Warfarina 5mg','1 comprimido segun INR',30,0)]),
-            (1,'9999999-9','Dr. Pablo Castro','FISICA','R-20251003',-1,30,[('Morfina 10mg ml','1 ampolla segun prescripcion',10,0)]),
+            (0,'5555555-9','Dr. Rodrigo Soto Vega','FISICA','T-20251001',-30,90,[('Losartan 50mg','1 comprimido cada 12 horas',60,30)]),
+            (0,'5555555-9','Dr. Rodrigo Soto Vega','FISICA','T-20251002',-15,30,[('Sertralina 50mg','1 comprimido en la manana',30,0)]),
+            (1,'6666666-2','Dra. Valentina Mora','FISICA','T-20251003',-10,60,[('Metformina 850mg','1 comprimido con almuerzo',60,0),('Glibenclamida 5mg','1 comprimido antes desayuno',30,0)]),
+            (2,'7777777-6','Dr. Francisco Lara','FISICA','R-20251001',-5,30,[('Alprazolam 0.5mg','1 comprimido antes de dormir',30,0)]),
+            (3,'5555555-9','Dr. Rodrigo Soto Vega','DIGITAL',None,-3,10,[('Amoxicilina 500mg','1 capsula cada 8 horas',21,0)]),
+            (4,'8888888-K','Dra. Carolina Rios','FISICA','T-20251004',-20,60,[('Atorvastatina 20mg','1 comprimido en la noche',30,0),('Losartan 50mg','1 comprimido en la manana',30,0)]),
+            (5,'6666666-2','Dra. Valentina Mora','FISICA','R-20251002',-7,30,[('Clonazepam 0.5mg','medio comprimido en la noche',15,0)]),
+            (6,'7777777-6','Dr. Francisco Lara','FISICA','T-20251005',-2,15,[('Warfarina 5mg','1 comprimido segun INR',30,0)]),
+            (1,'9999999-3','Dr. Pablo Castro','FISICA','R-20251003',-1,30,[('Morfina 10mg ml','1 ampolla segun prescripcion',10,0)]),
         ]
         for cli_idx,med_rut,med_nombre,tipo,folio,offset,vigencia,detalles in recetas_data:
             fe=hoy+timedelta(days=offset); fv=fe+timedelta(days=vigencia)

@@ -25,7 +25,7 @@ class AgregarPorCodigoBarrasForm(BootstrapFormMixin, forms.Form):
 
 class RecetaDetalleChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
-        return f'{obj.receta.cliente.nombre_completo} — {obj.producto.nombre} (saldo: {obj.saldo})'
+        return f'{obj.receta.folio or f"Receta #{obj.receta_id}"} — {obj.receta.cliente.nombre_completo} — {obj.producto.nombre} (saldo: {obj.saldo})'
 
 
 class AgregarPorRecetaForm(BootstrapFormMixin, forms.Form):
